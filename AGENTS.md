@@ -3,12 +3,13 @@
 Shared instructions for all AI coding agents (AntiGravity, ChatGPT Codex, Claude Code, Cursor, Muse, and others) working in this repository.
 
 ## Project Context
-<!-- Fill in stack, architecture notes, and exact commands after creating a repo from this template. -->
-- **Stack:** `<fill in language/framework>`
-- **Install:** `<fill in command>`
-- **Test:** `<fill in command>`
-- **Lint / Typecheck:** `<fill in command>`
-- **Build:** `<fill in command>`
+- **App:** アクワイア（Acquire）— Living-room TV (`/tv`) + Smartphone (`/play`) local Wi-Fi multiplayer board game in Japanese.
+- **Stack:** TypeScript 5.7, Node.js 22, Express 4, Socket.io 4, Zod 3, React 19, Vite 6, esbuild, Vitest 3, Vanilla CSS (`DESIGN.md` v0.7 tokens with 8 color packs + bundled `@fontsource` fonts).
+- **Install:** `npm install`
+- **Test:** `npm test`
+- **Lint / Typecheck:** `npm run typecheck`
+- **Build:** `npm run build` (outputs `dist/client/` and single-file `dist/server.cjs`)
+- **Zero-CUI Launch:** `start.command` (macOS double-click) / `start.bat` (Windows double-click)
 
 ## Hard Workflow Rules
 1. **Never push directly to `main`.** Always create a branch from `main` using `agent/<agent-name>/<short-kebab-slug>` (e.g., `agent/antigravity/fix-parser`, `agent/codex/add-retry`) and open a Pull Request.

@@ -56,3 +56,7 @@ target/
 .dart_tool/
 .pub-cache/
 *.egg-info/
+
+# Local runtime state & distribution archives
+save/
+*.zip
