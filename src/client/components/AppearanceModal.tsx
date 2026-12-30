@@ -68,6 +68,8 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
                 style={{
                   flexDirection: 'column',
                   alignItems: 'flex-start',
+                  textAlign: 'left',
+                  whiteSpace: 'normal',
                   padding: '10px 12px',
                   gap: 6,
                   backgroundColor: swatch.neutral1,

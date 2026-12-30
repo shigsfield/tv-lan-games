@@ -32,15 +32,15 @@ export const QuickGuideModal: React.FC<QuickGuideModalProps> = ({ open, onClose,
         </section>
 
         <section className="surface" style={{ padding: 12 }}>
-          <div style={{ fontSize: 14, marginBottom: 6 }}>株価・株主ボーナス早見表（1位 / 2位）</div>
+          <div style={{ fontSize: 14, marginBottom: 6 }}>株価・株主ボーナス早見表（1位/2位）</div>
           <div className="table-scroll">
-            <table className="data-table">
+            <table className="data-table" style={{ fontSize: 12 }}>
               <thead>
                 <tr>
                   <th>区画数</th>
-                  <th>手頃（灯台・風車）</th>
-                  <th>中堅（帆船・温泉・森林）</th>
-                  <th>高級（王冠・天文）</th>
+                  <th style={{ textAlign: 'left' }}>手頃</th>
+                  <th style={{ textAlign: 'left' }}>中堅</th>
+                  <th style={{ textAlign: 'left' }}>高級</th>
                 </tr>
               </thead>
               <tbody>
@@ -49,18 +49,18 @@ export const QuickGuideModal: React.FC<QuickGuideModalProps> = ({ open, onClose,
                   const t2 = getChainFinancials('hansen', sz);
                   const t3 = getChainFinancials('okan', sz);
                   const label =
-                    sz === 6 ? '6〜10' : sz === 11 ? '11〜20 🔒' : sz === 21 ? '21〜30' : sz === 31 ? '31〜40' : sz === 41 ? '41+' : `${sz}`;
+                    sz === 6 ? '6〜10' : sz === 11 ? '11〜20*' : sz === 21 ? '21〜30*' : sz === 31 ? '31〜40*' : sz === 41 ? '41+*' : `${sz}`;
                   return (
                     <tr key={sz}>
                       <td className="num">{label}</td>
-                      <td className="num">
-                        {t1.price}G（{t1.majorityBonus}/{t1.minorityBonus}）
+                      <td className="num" style={{ textAlign: 'left' }}>
+                        {t1.price}G <span className="muted">({t1.majorityBonus}/{t1.minorityBonus})</span>
                       </td>
-                      <td className="num">
-                        {t2.price}G（{t2.majorityBonus}/{t2.minorityBonus}）
+                      <td className="num" style={{ textAlign: 'left' }}>
+                        {t2.price}G <span className="muted">({t2.majorityBonus}/{t2.minorityBonus})</span>
                       </td>
-                      <td className="num">
-                        {t3.price}G（{t3.majorityBonus}/{t3.minorityBonus}）
+                      <td className="num" style={{ textAlign: 'left' }}>
+                        {t3.price}G <span className="muted">({t3.majorityBonus}/{t3.minorityBonus})</span>
                       </td>
                     </tr>
                   );
@@ -69,7 +69,7 @@ export const QuickGuideModal: React.FC<QuickGuideModalProps> = ({ open, onClose,
             </table>
           </div>
           <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>
-            🔒 11区画以上は「安全圏」となり吸収されません。同数1位は（1位+2位）を山分け（10G単位切捨）。
+            *11区画以上は「安全圏」となり吸収されません。同数1位は（1位+2位）を山分け（10G単位切捨）。
           </div>
         </section>
 

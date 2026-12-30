@@ -572,33 +572,37 @@ export const TvView: React.FC<TvViewProps> = ({
                       key={id}
                       className="surface"
                       style={{
-                        padding: '8px 10px',
-                        opacity: ch.active ? 1 : 0.62,
+                        padding: '8px 6px',
+                        opacity: ch.active ? 1 : 0.65,
                         display: 'flex',
+                        flexDirection: 'column',
                         alignItems: 'center',
-                        gap: 8,
+                        textAlign: 'center',
+                        gap: 3,
                       }}
                     >
-                      <ChainIsoIcon chainId={id} size={28} safe={ch.isSafe} />
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 4 }}>
-                          <span>{def.shortName}</span>
-                          <span className="muted" style={{ fontSize: 11 }}>{def.tierLabel}</span>
-                        </div>
-                        {ch.active ? (
-                          <div className="num" style={{ fontSize: 12 }}>
-                            {ch.size}区 / {ch.price}G / 残{ch.bankShares}
-                          </div>
-                        ) : (
-                          <div className="muted" style={{ fontSize: 11 }}>未設立（初値{ch.foundingPrice}G）</div>
-                        )}
-                        {ch.active && leader !== undefined && (
-                          <div style={{ fontSize: 11, display: 'flex', alignItems: 'center', gap: 4 }}>
-                            <SeatEmblem seatIndex={leader} size={11} />
-                            <span className="muted">1位</span>
-                          </div>
-                        )}
+                      <ChainIsoIcon chainId={id} size={26} safe={ch.isSafe} />
+                      <div style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 3, flexWrap: 'wrap', justifyContent: 'center' }}>
+                        <span>{def.shortName}</span>
+                        <span className="muted" style={{ fontSize: 10 }}>{def.tierLabel}</span>
                       </div>
+                      {ch.active ? (
+                        <div className="num" style={{ fontSize: 11, lineHeight: 1.25 }}>
+                          {ch.size}区・{ch.price}G
+                          <div className="muted" style={{ fontSize: 10 }}>残{ch.bankShares}</div>
+                        </div>
+                      ) : (
+                        <div className="muted num" style={{ fontSize: 10, lineHeight: 1.25 }}>
+                          未設立
+                          <div>{ch.foundingPrice}G</div>
+                        </div>
+                      )}
+                      {ch.active && leader !== undefined && (
+                        <div style={{ fontSize: 10, display: 'flex', alignItems: 'center', gap: 3 }}>
+                          <SeatEmblem seatIndex={leader} size={10} />
+                          <span className="muted">1位</span>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
