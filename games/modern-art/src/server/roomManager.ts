@@ -87,6 +87,16 @@ export class RoomManager {
         }
       }
     }
+    if (this.state.phase === 'TURN_ORDER_ROLL') {
+      const rolled = applyAction(this.state, { type: 'COMPLETE_ROLL' });
+      if (!rolled.error) {
+        this.state = rolled.state;
+        for (const c of rolled.cues) {
+          this.pendingCues.set(c.seatIndex, c.cue);
+        }
+        this.persistNow();
+      }
+    }
     this.scheduleTurnAndBot();
   }
 
@@ -464,11 +474,7 @@ export class RoomManager {
       );
       if (pendingBot !== undefined) {
         this.botTimer = setTimeout(() => {
-          const botAction = chooseBotAction(this.state, pendingBot);
-          if (botAction) {
-            const res = applyAction(this.state, botAction);
-            if (!res.error) this.commitEngineResult(res.state, res.events, res.cues);
-          }
+          this.runBotStep(pendingBot);
         }, Math.min(this.botDelayMs, 300));
         return;
       }
@@ -496,11 +502,7 @@ export class RoomManager {
       );
       if (pendingBot !== undefined) {
         this.botTimer = setTimeout(() => {
-          const botAction = chooseBotAction(this.state, pendingBot);
-          if (botAction) {
-            const res = applyAction(this.state, botAction);
-            if (!res.error) this.commitEngineResult(res.state, res.events, res.cues);
-          }
+          this.runBotStep(pendingBot);
         }, Math.min(this.botDelayMs, 420));
         return;
       }
@@ -556,11 +558,7 @@ export class RoomManager {
       const eligibleBot = eligible.find((s) => this.state.players[s]?.isBot);
       if (eligibleBot !== undefined) {
         this.botTimer = setTimeout(() => {
-          const botAction = chooseBotAction(this.state, eligibleBot);
-          if (botAction) {
-            const res = applyAction(this.state, botAction);
-            if (!res.error) this.commitEngineResult(res.state, res.events, res.cues);
-          }
+          this.runBotStep(eligibleBot);
         }, this.botDelayMs);
       }
       return;
@@ -575,11 +573,7 @@ export class RoomManager {
     if (player.isBot) {
       this.state.turnDeadlineMs = null;
       this.botTimer = setTimeout(() => {
-        const botAction = chooseBotAction(this.state, decisionSeat);
-        if (botAction) {
-          const res = applyAction(this.state, botAction);
-          if (!res.error) this.commitEngineResult(res.state, res.events, res.cues);
-        }
+        this.runBotStep(decisionSeat);
       }, this.botDelayMs);
       return;
     }
@@ -591,6 +585,24 @@ export class RoomManager {
         if (!res.error) this.commitEngineResult(res.state, res.events, res.cues);
       }
     });
+  }
+
+  private runBotStep(seatIndex: number): void {
+    const botAction = chooseBotAction(this.state, seatIndex);
+    if (botAction) {
+      const res = applyAction(this.state, botAction);
+      if (!res.error) {
+        this.commitEngineResult(res.state, res.events, res.cues);
+        return;
+      }
+    }
+    const fallback = chooseSafeFallbackAction(this.state, seatIndex);
+    if (fallback) {
+      const res = applyAction(this.state, fallback);
+      if (!res.error) {
+        this.commitEngineResult(res.state, res.events, res.cues);
+      }
+    }
   }
 
   private setTurnDeadline(onTimeout: () => void): void {

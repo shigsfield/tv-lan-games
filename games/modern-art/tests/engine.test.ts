@@ -7,6 +7,7 @@ import {
   createFullDeck,
   emptyArtistCounts,
 } from '../src/shared/constants';
+import { chooseBotAction } from '../src/bot/botPlayer';
 import { applyAction, createInitialState } from '../src/engine/reducer';
 import type { PaintingCard } from '../src/shared/types';
 
@@ -185,5 +186,30 @@ describe('Modern Art constants & pure reducer', () => {
     expect(s.players[p0]!.cash).toBe(beforeCash - 15);
     expect(s.players[p0]!.salesIncomeTotal).toBe(0);
     expect(s.players[p0]!.seasonPurchases.map((c) => c.id)).toContain('fixed-test');
+  });
+
+  it('allows a zero-cash bot to set a 0G fixed price without stalling', () => {
+    let s = makeStartedGame(3, 55);
+    const p0 = s.activeTurnSeat!;
+    s.players[p0]!.isBot = true;
+    s.players[p0]!.botPersona = 'aggressive';
+    s.players[p0]!.cash = 0;
+    const card: PaintingCard = {
+      id: 'fixed-zero-bot',
+      artistId: 'tsukikage',
+      auctionType: 'FIXED_PRICE',
+      title: '月影《無一文指値》',
+      serial: 88,
+    };
+    s.players[p0]!.hand[0] = card;
+    s = applyAction(s, { type: 'PLAY_CARD', seatIndex: p0, cardId: card.id }).state;
+    expect(s.phase).toBe('AUCTION_FIXED_SET');
+
+    const botAction = chooseBotAction(s, p0);
+    expect(botAction).toEqual({ type: 'SET_FIXED_PRICE', seatIndex: p0, price: 0 });
+    const res = applyAction(s, botAction!);
+    expect(res.error).toBeUndefined();
+    expect(res.state.phase).toBe('AUCTION_FIXED_OFFER');
+    expect(res.state.auction?.fixedPrice).toBe(0);
   });
 });

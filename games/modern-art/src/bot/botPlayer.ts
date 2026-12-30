@@ -207,7 +207,8 @@ export function chooseBotAction(state: AuthoritativeGameState, seatIndex: number
       const a = state.auction;
       if (!a || a.auctioneerSeat !== seatIndex) return null;
       const est = estimateLotValue(state, seatIndex, persona);
-      const targetPrice = Math.max(1, Math.min(player.cash, Math.round(est * (persona === 'aggressive' ? 0.85 : 0.65))));
+      const desired = Math.max(1, Math.round(est * (persona === 'aggressive' ? 0.85 : 0.65)));
+      const targetPrice = Math.min(player.cash, desired);
       return { type: 'SET_FIXED_PRICE', seatIndex, price: targetPrice };
     }
 

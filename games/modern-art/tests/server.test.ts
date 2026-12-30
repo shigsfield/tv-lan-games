@@ -1,4 +1,7 @@
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import { io as ioClient, type Socket } from 'socket.io-client';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createAndStartServer, type RunningGameServer } from '../src/server/index';
@@ -148,5 +151,65 @@ describe('Hardened Modern Art LAN server & Socket.io contracts', () => {
     expect(reclaim.seatToken).not.toBe(claim1.seatToken);
     expect(server.room.getReclaimPinForTests(0)).not.toBe(origPin);
     await evictedPromise;
+  });
+
+  it('resumes a persisted TURN_ORDER_ROLL match into PATRON_SELECT on hydration', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'modern-art-hydrate-'));
+    try {
+      server = await createAndStartServer({
+        port: 0,
+        persistenceDir: tmpDir,
+        botDelayMs: 5000,
+        silent: true,
+      });
+      const url = `http://127.0.0.1:${server.port}`;
+      const tv = ioClient(url, { auth: { role: 'tv' }, transports: ['websocket'] });
+      clients.push(tv);
+
+      const tvInit = waitForEvent<HostGameView>(tv, 'tv:state');
+      await waitForEvent(tv, 'connect');
+      await tvInit;
+
+      await new Promise<{ ok: boolean }>((resolve) =>
+        tv.emit('lobby:fillBots', { targetCount: 3 }, resolve)
+      );
+
+      const tvRollPromise = waitForEvent<HostGameView>(tv, 'tv:state');
+      const started = await new Promise<{ ok: boolean }>((resolve) =>
+        tv.emit('lobby:startMatch', { skipBriefing: true }, resolve)
+      );
+      expect(started.ok).toBe(true);
+      const tvRoll = await tvRollPromise;
+      expect(tvRoll.phase).toBe('TURN_ORDER_ROLL');
+
+      // Wait briefly so async atomic save flushes TURN_ORDER_ROLL to disk before abrupt stop
+      const savePath = path.join(tmpDir, 'save', 'latest.json');
+      for (let i = 0; i < 40 && !fs.existsSync(savePath); i++) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      await new Promise((r) => setTimeout(r, 80));
+      const savedRaw = JSON.parse(fs.readFileSync(savePath, 'utf8')) as { state: { phase: string } };
+      expect(savedRaw.state.phase).toBe('TURN_ORDER_ROLL');
+
+      tv.disconnect();
+      clients.length = 0;
+      await server.close();
+      server = null;
+
+      // Restart server from persisted TURN_ORDER_ROLL snapshot
+      server = await createAndStartServer({
+        port: 0,
+        persistenceDir: tmpDir,
+        botDelayMs: 5000,
+        silent: true,
+      });
+      expect(server.room.getPhase()).toBe('PATRON_SELECT');
+    } finally {
+      if (server) {
+        await server.close();
+        server = null;
+      }
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

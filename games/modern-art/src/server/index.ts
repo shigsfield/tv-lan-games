@@ -78,6 +78,7 @@ export interface RunningGameServer {
 export async function createAndStartServer(options?: {
   port?: number;
   disablePersistence?: boolean;
+  persistenceDir?: string;
   botDelayMs?: number;
   silent?: boolean;
 }): Promise<RunningGameServer> {
@@ -132,7 +133,9 @@ export async function createAndStartServer(options?: {
   const allowlist = buildHostAllowlist(boundPort, lanIps);
   const lanCandidates = await generateLanCandidates(boundPort, lanIps);
 
-  const persistence = options?.disablePersistence ? null : new AtomicPersistence(appRoot);
+  const persistence = options?.disablePersistence
+    ? null
+    : new AtomicPersistence(options?.persistenceDir ?? appRoot);
   const room = new RoomManager({
     persistence,
     port: boundPort,

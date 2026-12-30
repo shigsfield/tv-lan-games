@@ -58,10 +58,14 @@ function runFullBotMatch(playerCount: number, seed: number) {
 }
 
 describe('AI Bot full-game completion & accounting invariant simulations', () => {
-  it('completes 30 full 3/4/5-player AI matches with zero deadlocks and exact cash conservation', () => {
+  it('completes the exact 5-bot seed 270 regression case without stalling', () => {
+    runFullBotMatch(5, 270);
+  });
+
+  it('completes 60 full 3/4/5-player AI matches with zero deadlocks and exact cash conservation', () => {
     let seed = 1001;
     for (const playerCount of [3, 4, 5]) {
-      for (let m = 0; m < 10; m++) {
+      for (let m = 0; m < 20; m++) {
         runFullBotMatch(playerCount, seed++);
       }
     }
