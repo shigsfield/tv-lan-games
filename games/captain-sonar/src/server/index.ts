@@ -8,6 +8,7 @@ import {
   actionPayloadSchema,
   joinSeatSchema,
   reclaimPinSchema,
+  revealPinSchema,
   socketAuthSchema,
 } from '../shared/protocol';
 import type { SeatId } from '../shared/types';
@@ -53,6 +54,7 @@ export async function startServer(opts?: {
   botDelayMs?: number;
   turnTimeoutMs?: number;
   presentationDurationMs?: number;
+  pinCooldownMs?: number;
   disableAutoTimers?: boolean;
   syncOnWrite?: boolean;
   disablePersistence?: boolean;
@@ -83,6 +85,7 @@ export async function startServer(opts?: {
   app.use(express.json({ limit: '64kb' }));
 
   const seatSockets = new Map<SeatId, Set<Socket>>();
+  const socketBoundSeat = new Map<string, SeatId | null>();
   const hostSockets = new Set<Socket>();
 
   const roomManager = new RoomManager(
@@ -106,6 +109,7 @@ export async function startServer(opts?: {
         const set = seatSockets.get(seatId);
         if (!set) return;
         for (const s of set) {
+          socketBoundSeat.set(s.id, null);
           s.emit('session:revoked', { reason });
           s.disconnect(true);
         }
@@ -116,6 +120,7 @@ export async function startServer(opts?: {
       ...(opts?.botDelayMs !== undefined ? { botDelayMs: opts.botDelayMs } : {}),
       ...(opts?.turnTimeoutMs !== undefined ? { turnTimeoutMs: opts.turnTimeoutMs } : {}),
       ...(opts?.presentationDurationMs !== undefined ? { presentationDurationMs: opts.presentationDurationMs } : {}),
+      ...(opts?.pinCooldownMs !== undefined ? { pinCooldownMs: opts.pinCooldownMs } : {}),
       ...(opts?.disableAutoTimers !== undefined ? { disableAutoTimers: opts.disableAutoTimers } : {}),
       ...(opts?.syncOnWrite !== undefined ? { syncOnWrite: opts.syncOnWrite } : {}),
       ...(opts?.disablePersistence !== undefined ? { disablePersistence: opts.disablePersistence } : {}),
@@ -200,7 +205,13 @@ export async function startServer(opts?: {
     const checkRate = attachRateLimit();
     const parsedAuth = socketAuthSchema.safeParse(socket.handshake.auth);
     const role = parsedAuth.success ? parsedAuth.data.role : 'client';
-    let boundSeat: SeatId | null = null;
+    const sourceKey = (socket.handshake.address || 'unknown').trim().toLowerCase();
+    socketBoundSeat.set(socket.id, null);
+
+    const getBoundSeat = (): SeatId | null => socketBoundSeat.get(socket.id) ?? null;
+    const setBoundSeat = (seat: SeatId | null): void => {
+      socketBoundSeat.set(socket.id, seat);
+    };
 
     if (role === 'host') {
       hostSockets.add(socket);
@@ -208,12 +219,30 @@ export async function startServer(opts?: {
     } else {
       const maybeSeat = roomManager.verifySeatToken(parsedAuth.success ? parsedAuth.data.token : undefined);
       if (maybeSeat !== null) {
-        boundSeat = maybeSeat;
+        setBoundSeat(maybeSeat);
         trackSeatSocket(maybeSeat, socket);
         roomManager.setConnected(maybeSeat, true);
       }
-      socket.emit('state:client', roomManager.getClientView(boundSeat));
+      socket.emit('state:client', roomManager.getClientView(getBoundSeat()));
     }
+
+    socket.on('host:revealPin', (payload: unknown, ack?: (res: unknown) => void) => {
+      if (!checkRate() || role !== 'host') {
+        ack?.({ ok: false, error: 'PIN表示はTV画面からのみ利用できます' });
+        return;
+      }
+      const p = revealPinSchema.safeParse(payload);
+      if (!p.success) {
+        ack?.({ ok: false, error: '座席の指定が正しくありません' });
+        return;
+      }
+      const res = roomManager.getSeatReclaimPin(p.data.seatId);
+      if (!res.ok) {
+        ack?.({ ok: false, error: res.error });
+        return;
+      }
+      ack?.({ ok: true, seatId: res.seatId, pin: res.pin, expiresInMs: 12_000 });
+    });
 
     socket.on('seat:join', (payload: unknown, ack?: (res: unknown) => void) => {
       if (!checkRate()) {
@@ -225,28 +254,29 @@ export async function startServer(opts?: {
         ack?.({ ok: false, error: '入力内容が正しくありません' });
         return;
       }
-      if (boundSeat !== null) {
-        untrackSeatSocket(boundSeat, socket);
-        boundSeat = null;
+      const prev = getBoundSeat();
+      if (prev !== null) {
+        untrackSeatSocket(prev, socket);
+        setBoundSeat(null);
       }
       const res = roomManager.joinSeat(p.data.seatId, p.data.name);
       if (!res.ok) {
         ack?.({ ok: false, error: res.error });
         return;
       }
-      boundSeat = res.seatId;
+      setBoundSeat(res.seatId);
       trackSeatSocket(res.seatId, socket);
       ack?.({ ok: true, seatId: res.seatId, token: res.token, view: res.view });
     });
 
     socket.on('seat:leave', (ack?: (res: unknown) => void) => {
-      if (!checkRate() || boundSeat === null) {
+      const prev = getBoundSeat();
+      if (!checkRate() || prev === null) {
         ack?.({ ok: false, error: '退席できません' });
         return;
       }
-      const prev = boundSeat;
       untrackSeatSocket(prev, socket);
-      boundSeat = null;
+      setBoundSeat(null);
       const res = roomManager.leaveSeat(prev);
       socket.emit('state:client', roomManager.getClientView(null));
       ack?.(res);
@@ -262,16 +292,17 @@ export async function startServer(opts?: {
         ack?.({ ok: false, error: '4桁の数字を入力してください' });
         return;
       }
-      if (boundSeat !== null) {
-        untrackSeatSocket(boundSeat, socket);
-        boundSeat = null;
+      const prev = getBoundSeat();
+      if (prev !== null) {
+        untrackSeatSocket(prev, socket);
+        setBoundSeat(null);
       }
-      const res = roomManager.reclaimWithPin(p.data.seatId, p.data.pin);
+      const res = roomManager.reclaimWithPin(p.data.seatId, p.data.pin, sourceKey);
       if (!res.ok) {
         ack?.({ ok: false, error: res.error });
         return;
       }
-      boundSeat = res.seatId;
+      setBoundSeat(res.seatId);
       trackSeatSocket(res.seatId, socket);
       ack?.({ ok: true, seatId: res.seatId, token: res.token, view: res.view });
     });
@@ -286,7 +317,7 @@ export async function startServer(opts?: {
         ack?.({ ok: false, error: '不正な操作リクエストです' });
         return;
       }
-      const res = roomManager.handleAction(role === 'host' ? null : boundSeat, p.data);
+      const res = roomManager.handleAction(role === 'host' ? null : getBoundSeat(), p.data);
       ack?.(res);
     });
 
@@ -304,15 +335,17 @@ export async function startServer(opts?: {
       if (role === 'host') {
         socket.emit('state:host', roomManager.getHostView());
       } else {
-        socket.emit('state:client', roomManager.getClientView(boundSeat));
+        socket.emit('state:client', roomManager.getClientView(getBoundSeat()));
       }
     });
 
     socket.on('disconnect', () => {
+      const bound = getBoundSeat();
+      socketBoundSeat.delete(socket.id);
       if (role === 'host') {
         hostSockets.delete(socket);
-      } else if (boundSeat !== null) {
-        untrackSeatSocket(boundSeat, socket);
+      } else if (bound !== null) {
+        untrackSeatSocket(bound, socket);
       }
     });
   });

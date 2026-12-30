@@ -69,8 +69,42 @@ export function TvView({
   const [confirmLobby, setConfirmLobby] = useState(false);
   const [wakeLockActive, setWakeLockActive] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [revealedPin, setRevealedPin] = useState<{ seatId: SeatId; pin: string } | null>(null);
+  const pinHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const socketRef = useRef<Socket | null>(null);
   const lastPresIdRef = useRef<string | null>(null);
+
+  const hideRevealedPin = () => {
+    if (pinHideTimerRef.current) {
+      clearTimeout(pinHideTimerRef.current);
+      pinHideTimerRef.current = null;
+    }
+    setRevealedPin(null);
+  };
+
+  const requestRevealPin = (seatId: SeatId) => {
+    audioManager.unlock();
+    if (revealedPin?.seatId === seatId) {
+      hideRevealedPin();
+      return;
+    }
+    socketRef.current?.emit(
+      'host:revealPin',
+      { seatId },
+      (res?: { ok?: boolean; seatId?: SeatId; pin?: string; expiresInMs?: number; error?: string }) => {
+        if (!res?.ok || !res.pin) {
+          setErrorBanner(res?.error ?? 'PINを表示できませんでした');
+          return;
+        }
+        hideRevealedPin();
+        setRevealedPin({ seatId, pin: res.pin });
+        pinHideTimerRef.current = setTimeout(() => {
+          setRevealedPin(null);
+          pinHideTimerRef.current = null;
+        }, res.expiresInMs ?? 12_000);
+      }
+    );
+  };
 
   useEffect(() => {
     audioManager.setPhoneMode(false);
@@ -99,6 +133,10 @@ export function TvView({
     document.addEventListener('visibilitychange', onVis);
 
     return () => {
+      if (pinHideTimerRef.current) {
+        clearTimeout(pinHideTimerRef.current);
+        pinHideTimerRef.current = null;
+      }
       document.removeEventListener('visibilitychange', onVis);
       socket.disconnect();
     };
@@ -318,9 +356,21 @@ export function TvView({
                     </div>
 
                     {p.joined && !p.isBot && (
-                      <div style={{ fontSize: '0.8rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <div style={{ fontSize: '0.8rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                         <span className="muted">再参加PIN</span>
-                        <span className="num chip" style={{ padding: '2px 8px' }}>{view.reclaimPins[seatId] ?? '----'}</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span className="num chip" style={{ padding: '2px 8px' }}>
+                            {revealedPin?.seatId === seatId ? revealedPin.pin : '••••'}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-neutral"
+                            style={{ minHeight: 28, padding: '2px 8px', fontSize: '0.72rem' }}
+                            onClick={() => requestRevealPin(seatId as SeatId)}
+                          >
+                            {revealedPin?.seatId === seatId ? '隠す' : '表示'}
+                          </button>
+                        </div>
                       </div>
                     )}
 
@@ -536,7 +586,19 @@ export function TvView({
                     <span className="num">HP {p.hp}/{MAX_HP}</span>
                     <span className="num">EN {p.energy}/{MAX_ENERGY}</span>
                     {!p.isBot && (
-                      <span className="num muted" style={{ marginLeft: 'auto' }}>PIN {view.reclaimPins[seatId] ?? '----'}</span>
+                      <div style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <span className="num muted">
+                          PIN {revealedPin?.seatId === seatId ? revealedPin.pin : '••••'}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-neutral"
+                          style={{ minHeight: 24, padding: '1px 7px', fontSize: '0.7rem' }}
+                          onClick={() => requestRevealPin(seatId as SeatId)}
+                        >
+                          {revealedPin?.seatId === seatId ? '隠す' : '表示'}
+                        </button>
+                      </div>
                     )}
                     {confirmed && (
                       <span className="chip" style={{ backgroundColor: 'var(--green)', color: 'var(--green-fg)', padding: '1px 7px', fontSize: '0.72rem' }}>

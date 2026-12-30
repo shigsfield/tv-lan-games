@@ -35,6 +35,12 @@ export const reclaimPinSchema = z
   })
   .strict();
 
+export const revealPinSchema = z
+  .object({
+    seatId: seatIdSchema,
+  })
+  .strict();
+
 const actionIdSchema = z.string().trim().min(1).max(80);
 
 const tacticalSchema = z.discriminatedUnion('kind', [

@@ -158,13 +158,14 @@ describe('Engine rules, secrecy, deduction, and scoring', () => {
       tactical: { kind: 'SONAR', target: { x: 4, y: 4 } },
     }).state;
 
-    const host = toHostView(state, { 0: '1234', 1: '5678' }, ['http://192.168.0.10:3000/play'], null);
+    const host = toHostView(state, ['http://192.168.0.10:3000/play'], null);
     const hostJson = JSON.stringify(host);
     expect(hostJson).not.toContain('"pos"');
     expect(hostJson).not.toContain('"trail"');
     expect(hostJson).not.toContain('"intelLog"');
     expect(hostJson).not.toContain('"secretObjective"');
     expect(hostJson).not.toContain('"pendingMove"');
+    expect(hostJson).not.toContain('"reclaimPins"');
     // Public SONAR record omits exact target coord
     expect(host.tacticalLog[0]?.kind).toBe('SONAR');
     expect(host.tacticalLog[0]?.target).toBeUndefined();
@@ -224,6 +225,64 @@ describe('Engine rules, secrecy, deduction, and scoring', () => {
       currentMineRing: state.mineRing,
     });
     expect(cands.some((c) => coordKey(c) === coordKey(state.players[1]!.pos!))).toBe(true);
+  });
+
+  it('preserves full tacticalLog and SONAR tacticalIndex beyond 24 entries in ClientView deduction', () => {
+    const state = setup2PlayerMatch(777);
+    state.round = 7;
+    state.mineRing = 2;
+    state.players[0]!.pos = { x: 2, y: 2 };
+    state.players[1]!.pos = { x: 5, y: 5 };
+    // Simulate 25 prior tactical actions (exceeds the old slice(-24) cap)
+    for (let i = 0; i < 25; i++) {
+      state.tacticalLog.push({
+        round: 1 + Math.floor(i / 4),
+        seatId: (i % 2) as SeatId,
+        kind: 'CHARGE',
+      });
+    }
+    // Add a SONAR hit at absolute index 25 pointing at (5,5) detecting seat 1
+    state.tacticalLog.push({
+      round: 7,
+      seatId: 0,
+      kind: 'SONAR',
+      sonarSector: 'SE',
+    });
+    state.players[0]!.intelLog.push({
+      id: 'sonar_idx_25',
+      round: 7,
+      kind: 'SONAR_RESULT',
+      center: { x: 5, y: 5 },
+      detectedSeats: [1],
+      message: 'F6周辺で反応',
+      ...({ tacticalIndex: 25 } as Record<string, unknown>),
+    } as typeof state.players[0]['intelLog'][number]);
+
+    const clientView = toClientView(state, 0, null);
+    expect(clientView.tacticalLog.length).toBe(26);
+    expect(clientView.tacticalLog.length).toBe(state.tacticalLog.length);
+
+    const directCands = deduceCandidateCells({
+      targetSeat: 1,
+      publicMoves: state.players[1]!.publicMoves,
+      tacticalLog: state.tacticalLog,
+      leaderSectorPings: state.leaderSectorPings,
+      currentRound: state.round,
+      currentMineRing: state.mineRing,
+      personalIntel: state.players[0]!.intelLog,
+    });
+    const viewCands = deduceCandidateCells({
+      targetSeat: 1,
+      publicMoves: clientView.players.find((p) => p.seatId === 1)!.publicMoves,
+      tacticalLog: clientView.tacticalLog,
+      leaderSectorPings: clientView.leaderSectorPings,
+      currentRound: clientView.round,
+      currentMineRing: clientView.mineRing,
+      personalIntel: clientView.self!.intelLog,
+    });
+
+    expect(viewCands).toEqual(directCands);
+    expect(viewCands.length).toBeLessThanOrEqual(9);
   });
 
   it('applies 4-tier tie-breaker in finale scores', () => {

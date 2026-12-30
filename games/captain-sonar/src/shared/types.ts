@@ -248,7 +248,6 @@ export interface HostView {
   lastHighlightSector: SectorId | null;
   finaleStage: number;
   finaleScores: FinaleScoreRow[];
-  reclaimPins: Record<number, string>;
   lanUrls: string[];
   presentation: PresentationState | null;
   waitingText: string;

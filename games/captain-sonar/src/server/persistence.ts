@@ -85,7 +85,11 @@ export class AtomicPersistence {
       while (this.pending) {
         const next = this.pending;
         this.pending = null;
-        await this.writeAtomic(next);
+        try {
+          await this.writeAtomic(next);
+        } catch (err) {
+          console.error('[persistence] background save failed:', err);
+        }
       }
     } finally {
       this.inFlight = null;

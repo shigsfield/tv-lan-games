@@ -1099,16 +1099,9 @@ export function buildWaitingText(state: GameState, presentation: PresentationSta
  */
 export function toHostView(
   state: GameState,
-  reclaimPins: Record<number, string>,
   lanUrls: string[],
   presentation: PresentationState | null
 ): HostView {
-  const safePins: Record<number, string> = {};
-  for (const s of ALL_SEATS) {
-    if (state.players[s]?.joined && !state.players[s]?.isBot) {
-      safePins[s] = reclaimPins[s] ?? '----';
-    }
-  }
   return {
     version: state.version,
     phase: state.phase,
@@ -1120,14 +1113,13 @@ export function toHostView(
     tacticalOrder: [...state.tacticalOrder],
     currentTurnSeat: state.currentTurnSeat,
     players: ALL_SEATS.map((s) => toPublicPlayerView(state.players[s]!, state)),
-    tacticalLog: state.tacticalLog.slice(-24),
+    tacticalLog: [...state.tacticalLog],
     leaderSectorPings: [...state.leaderSectorPings],
     publicLog: state.publicLog.slice(0, 20),
     lastBlast: state.lastBlast,
     lastHighlightSector: state.lastHighlightSector,
     finaleStage: state.finaleStage,
     finaleScores: state.phase === 'FINALE' ? state.finaleScores : [],
-    reclaimPins: safePins,
     lanUrls,
     presentation,
     waitingText: buildWaitingText(state, presentation),
@@ -1160,7 +1152,7 @@ export function toClientView(
       hp: p.hp,
       energy: p.energy,
       publicScore: p.publicScore,
-      intelLog: p.intelLog.slice(0, 20),
+      intelLog: [...p.intelLog],
       visitedSectors: [...p.visitedSectors],
       secretObjective: obj,
     };
@@ -1184,7 +1176,7 @@ export function toClientView(
     viewerSeat,
     self,
     players: ALL_SEATS.map((s) => toPublicPlayerView(state.players[s]!, state)),
-    tacticalLog: state.tacticalLog.slice(-24),
+    tacticalLog: [...state.tacticalLog],
     leaderSectorPings: [...state.leaderSectorPings],
     publicLog: state.publicLog.slice(0, 20),
     lastBlast: state.lastBlast,

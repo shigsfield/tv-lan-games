@@ -59,6 +59,8 @@ export class RoomManager {
   private readonly turnTimeoutMs: number;
   private readonly presentationDurationMs?: number;
   private readonly disableAutoTimers: boolean;
+  private readonly pinCooldownMs: number;
+  private readonly pinFailures = new Map<string, { count: number; cooldownUntil: number }>();
 
   constructor(
     baseDir: string,
@@ -68,6 +70,7 @@ export class RoomManager {
       botDelayMs?: number;
       turnTimeoutMs?: number;
       presentationDurationMs?: number;
+      pinCooldownMs?: number;
       seed?: number;
       disableAutoTimers?: boolean;
       syncOnWrite?: boolean;
@@ -82,6 +85,7 @@ export class RoomManager {
     this.hooks = hooks;
     this.botDelayMs = opts?.botDelayMs ?? 800;
     this.turnTimeoutMs = opts?.turnTimeoutMs ?? 75_000;
+    this.pinCooldownMs = opts?.pinCooldownMs ?? 30_000;
     if (opts?.presentationDurationMs !== undefined) {
       this.presentationDurationMs = opts.presentationDurationMs;
     }
@@ -110,6 +114,13 @@ export class RoomManager {
     this.state = loaded.state;
     this.seatTokens = loaded.seatTokens;
     this.reclaimPins = loaded.reclaimPins;
+    // Reset persisted human connection flags because no sockets exist after server restart
+    for (const s of ALL_SEATS) {
+      const p = this.state.players[s];
+      if (p && p.joined && !p.isBot) {
+        p.connected = false;
+      }
+    }
     // Recover cleanly if server restarted during TURN_ORDER_ROLL
     if (this.state.phase === 'TURN_ORDER_ROLL') {
       this.state = transitionFromTurnOrderRoll(this.state);
@@ -142,11 +153,25 @@ export class RoomManager {
   }
 
   getHostView(): HostView {
-    return toHostView(this.state, this.reclaimPins, this.lanUrls, this.activePresentation);
+    return toHostView(this.state, this.lanUrls, this.activePresentation);
   }
 
   getClientView(seatId: SeatId | null): ClientView {
     return toClientView(this.state, seatId, this.activePresentation);
+  }
+
+  getSeatReclaimPin(
+    seatId: SeatId
+  ): { ok: true; seatId: SeatId; pin: string } | { ok: false; error: string } {
+    const p = this.state.players[seatId];
+    if (!p || !p.joined || p.isBot) {
+      return { ok: false, error: 'その席には再参加PINがありません' };
+    }
+    const pin = this.reclaimPins[seatId];
+    if (!pin) {
+      return { ok: false, error: '再参加PINが見つかりません' };
+    }
+    return { ok: true, seatId, pin };
   }
 
   verifySeatToken(token: string | undefined): SeatId | null {
@@ -183,6 +208,7 @@ export class RoomManager {
     const newPin = generateReclaimPin();
     this.seatTokens[seatId] = newToken;
     this.reclaimPins[seatId] = newPin;
+    this.clearPinFailuresForSeat(seatId);
     this.persist();
     this.broadcastAll();
     return { ok: true, seatId, token: newToken, view: this.getClientView(seatId) };
@@ -194,22 +220,49 @@ export class RoomManager {
     this.state = res.state;
     this.seatTokens[seatId] = generateSeatToken();
     this.reclaimPins[seatId] = generateReclaimPin();
+    this.clearPinFailuresForSeat(seatId);
     this.persist();
     this.broadcastAll();
     return { ok: true };
   }
 
+  private clearPinFailuresForSeat(seatId: SeatId): void {
+    const prefix = `${seatId}:`;
+    for (const k of [...this.pinFailures.keys()]) {
+      if (k.startsWith(prefix)) this.pinFailures.delete(k);
+    }
+  }
+
   reclaimWithPin(
     seatId: SeatId,
-    pin: string
+    pin: string,
+    sourceKey = 'unknown'
   ): { ok: true; seatId: SeatId; token: string; view: ClientView } | { ok: false; error: string } {
     const p = this.state.players[seatId];
     if (!p || !p.joined || p.isBot) {
       return { ok: false, error: 'その席は引き継ぎ対象ではありません' };
     }
-    if (!verifyTokenConstantTime(pin, this.reclaimPins[seatId])) {
-      return { ok: false, error: '4桁PINが一致しません（TV画面の番号をご確認ください）' };
+    const failKey = `${seatId}:${sourceKey}`;
+    const now = Date.now();
+    const entry = this.pinFailures.get(failKey);
+    if (entry && entry.cooldownUntil > now) {
+      const waitSec = Math.max(1, Math.ceil((entry.cooldownUntil - now) / 1000));
+      return { ok: false, error: `PIN入力失敗が続いたためロック中です（あと約${waitSec}秒）` };
     }
+
+    if (!verifyTokenConstantTime(pin, this.reclaimPins[seatId])) {
+      const prevCount = entry && entry.cooldownUntil <= now && entry.cooldownUntil > 0 ? 0 : entry?.count ?? 0;
+      const nextCount = prevCount + 1;
+      if (nextCount >= 5) {
+        this.pinFailures.set(failKey, { count: nextCount, cooldownUntil: now + this.pinCooldownMs });
+        return { ok: false, error: 'PIN入力失敗が5回続いたため、しばらくロックします' };
+      }
+      this.pinFailures.set(failKey, { count: nextCount, cooldownUntil: 0 });
+      return { ok: false, error: `4桁PINが一致しません（残り${5 - nextCount}回で一時ロック）` };
+    }
+
+    this.pinFailures.delete(failKey);
+    this.clearPinFailuresForSeat(seatId);
     this.hooks.onDisconnectSeat(seatId, '別の端末がこの席を引き継ぎました');
     const newToken = generateSeatToken();
     const newPin = generateReclaimPin();

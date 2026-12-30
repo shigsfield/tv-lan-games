@@ -111,15 +111,16 @@ export function PlayView({ packId, mode, onChangePack, onChangeMode, onResetThem
       hasInteractedRef.current = true;
     };
     window.addEventListener('pointerdown', markInteracted, { once: true, passive: true });
-    let savedToken: string | undefined;
-    try {
-      savedToken = localStorage.getItem(TOKEN_STORAGE_KEY) || undefined;
-    } catch {
-      savedToken = undefined;
-    }
-
     const socket = io({
-      auth: { role: 'client', ...(savedToken ? { token: savedToken } : {}) },
+      auth: (cb) => {
+        let token: string | undefined;
+        try {
+          token = localStorage.getItem(TOKEN_STORAGE_KEY) || undefined;
+        } catch {
+          token = undefined;
+        }
+        cb({ role: 'client', ...(token ? { token } : {}) });
+      },
       reconnection: true,
     });
     socketRef.current = socket;
@@ -248,7 +249,6 @@ export function PlayView({ packId, mode, onChangePack, onChangeMode, onResetThem
           } catch {
             // ignore
           }
-          (socketRef.current!.auth as Record<string, unknown>).token = res.token;
           if (res.view) setView(res.view);
           audioManager.playSfx('confirm');
         } else {
@@ -274,7 +274,6 @@ export function PlayView({ packId, mode, onChangePack, onChangeMode, onResetThem
           } catch {
             // ignore
           }
-          (socketRef.current!.auth as Record<string, unknown>).token = res.token;
           if (res.view) setView(res.view);
           setReclaimPin('');
           audioManager.playSfx('confirm');
