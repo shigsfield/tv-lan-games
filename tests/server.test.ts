@@ -1,7 +1,14 @@
+import fsp from 'node:fs/promises';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { Server as SocketIOServer } from 'socket.io';
 import { io as ioClient, type Socket } from 'socket.io-client';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createAndStartServer, type RunningGameServer } from '../src/server/index';
+import { AtomicPersistence, SAVE_SCHEMA_VERSION } from '../src/server/persistence';
+import { RoomManager } from '../src/server/roomManager';
+import { addSeatToLobby, applyAction, createLobbyState } from '../src/engine/reducer';
 import type { ClientGameView, HostGameView } from '../src/shared/types';
 
 function waitForEvent<T>(socket: Socket, event: string, timeoutMs = 2000): Promise<T> {
@@ -150,5 +157,89 @@ describe('Hardened LAN server & Socket.io contracts', () => {
     );
     expect(a2.ok).toBe(true);
     expect(a2.deduplicated).toBe(true);
+  });
+
+  it('refreshes dynamic auth callback token on reconnect after seat claim', async () => {
+    server = await createAndStartServer({ port: 0, disablePersistence: true, botDelayMs: 50, silent: true });
+    const url = `http://127.0.0.1:${server.port}`;
+    let storedToken = '';
+
+    const p1 = ioClient(url, {
+      auth: (cb) => cb({ role: 'play', seatToken: storedToken }),
+      transports: ['websocket'],
+      reconnection: false,
+    });
+    clients.push(p1);
+    await waitForEvent(p1, 'connect');
+
+    const claim = await new Promise<{ ok: boolean; seatToken?: string }>((resolve) =>
+      p1.emit('seat:claim', { seatIndex: 0, displayName: 'たろう' }, resolve)
+    );
+    expect(claim.ok).toBe(true);
+    expect(claim.seatToken).toBeTruthy();
+    storedToken = claim.seatToken!;
+
+    // Simulate disconnect and reconnect reading latest token via auth callback
+    p1.disconnect();
+    const restoredPromise = waitForEvent<{ seatIndex: number; seatToken?: string }>(p1, 'seat:restored');
+    const playStatePromise = waitForEvent<ClientGameView>(p1, 'play:state');
+    p1.connect();
+
+    const restored = await restoredPromise;
+    expect(restored.seatIndex).toBe(0);
+    expect(restored.seatToken).toBe(storedToken);
+
+    const state = await playStatePromise;
+    expect(state.mySeatIndex).toBe(0);
+  });
+
+  it('resumes TURN_ORDER_ROLL into GOAL_SELECT when hydrating a saved match', async () => {
+    const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'acquire-hydrate-'));
+    const httpSrv = http.createServer();
+    const ioSrv = new SocketIOServer(httpSrv);
+    let room: RoomManager | null = null;
+    try {
+      const persistence = new AtomicPersistence(tmpDir);
+      let state = createLobbyState(1234, 60);
+      state = addSeatToLobby(state, 0, 'BotA', true, 'balanced');
+      state = addSeatToLobby(state, 1, 'BotB', true, 'balanced');
+      const started = applyAction(state, { type: 'START_MATCH', skipBriefing: true });
+      expect(started.state.phase).toBe('TURN_ORDER_ROLL');
+
+      // Write persisted snapshot directly in TURN_ORDER_ROLL
+      await fsp.mkdir(path.join(tmpDir, 'save'), { recursive: true });
+      await fsp.writeFile(
+        path.join(tmpDir, 'save', 'latest.json'),
+        JSON.stringify({
+          schemaVersion: SAVE_SCHEMA_VERSION,
+          savedAt: new Date().toISOString(),
+          state: started.state,
+          seatTokens: {},
+          reclaimPins: {},
+        }),
+        'utf8'
+      );
+
+      room = new RoomManager({
+        persistence,
+        port: 0,
+        lanCandidates: [{ ip: '127.0.0.1', playUrl: 'http://127.0.0.1:0/play', qrDataUrl: '' }],
+        botDelayMs: 25,
+      });
+      await room.hydrate();
+      expect(room.getPhase()).toBe('GOAL_SELECT');
+
+      room.attachServer(ioSrv);
+      // Wait for bots to auto-select secret goals and advance into active play
+      await new Promise((r) => setTimeout(r, 250));
+      expect(['PLACE_TILE', 'CHOOSE_FOUND_CHAIN', 'BUY_STOCKS', 'MERGER_CHOOSE_SURVIVOR', 'MERGER_DISPOSE_SHARES']).toContain(
+        room.getPhase()
+      );
+    } finally {
+      room?.dispose();
+      await new Promise<void>((resolve) => ioSrv.close(() => resolve()));
+      await new Promise((r) => setTimeout(r, 40));
+      await fsp.rm(tmpDir, { recursive: true, force: true });
+    }
   });
 });

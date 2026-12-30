@@ -285,12 +285,36 @@ export class RoomManager {
           p.connected = false;
         }
       }
+      // Recover turn-order presentation that is not persisted across restarts
+      if (this.state.phase === 'TURN_ORDER_ROLL') {
+        const res = applyAction(this.state, { type: 'COMPLETE_ROLL' });
+        if (!res.error) {
+          this.state = res.state;
+          for (const c of res.cues) {
+            this.pendingCues.set(c.seatIndex, c.cue);
+          }
+        }
+      }
       this.persistNow();
     }
   }
 
   attachServer(io: Server): void {
     this.io = io;
+    if (
+      this.state.phase === 'TURN_ORDER_ROLL' &&
+      !this.activePresentation &&
+      this.presentationQueue.length === 0
+    ) {
+      const res = applyAction(this.state, { type: 'COMPLETE_ROLL' });
+      if (!res.error) {
+        this.state = res.state;
+        for (const c of res.cues) {
+          this.pendingCues.set(c.seatIndex, c.cue);
+        }
+        this.persistNow();
+      }
+    }
     this.scheduleTurnAndBot();
   }
 

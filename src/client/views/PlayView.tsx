@@ -100,9 +100,10 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
   useEffect(() => {
     audioManager.setPhoneMode(true);
-    const savedToken = localStorage.getItem(TOKEN_STORAGE_KEY) ?? '';
     const s = io({
-      auth: { role: 'play', seatToken: savedToken },
+      auth: (cb) => {
+        cb({ role: 'play', seatToken: localStorage.getItem(TOKEN_STORAGE_KEY) ?? '' });
+      },
       reconnection: true,
     });
     setSocket(s);
@@ -469,7 +470,15 @@ export const PlayView: React.FC<PlayViewProps> = ({
           <div className="muted" style={{ fontSize: 13 }}>
             {view.waitingMessage}
           </div>
-          <button type="button" className="btn btn-neutral" onClick={() => socket?.emit('seat:release', {})}>
+          <button
+            type="button"
+            className="btn btn-neutral"
+            onClick={() =>
+              socket?.emit('seat:release', {}, (res: { ok?: boolean }) => {
+                if (res?.ok) localStorage.removeItem(TOKEN_STORAGE_KEY);
+              })
+            }
+          >
             席を変更する
           </button>
         </main>
