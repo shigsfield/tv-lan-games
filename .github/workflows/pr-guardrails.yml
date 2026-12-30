@@ -1,0 +1,106 @@
+name: PR Guardrails
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  pr-guardrails:
+    name: PR Guardrails
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run stack-agnostic PR safety checks
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+          import sys
+
+          base_ref = os.environ["BASE_REF"]
+          diff_range = f"origin/{base_ref}...HEAD"
+
+          def run(cmd):
+              return subprocess.check_output(cmd, text=True, errors="replace")
+
+          changed_files = [
+              f for f in run(["git", "diff", "--name-only", "--diff-filter=AM", diff_range]).splitlines()
+              if f.strip()
+          ]
+
+          errors = []
+
+          # 1. Forbidden secret/credential filenames
+          allowed_env_names = {".env.example", ".env.sample", ".env.template"}
+          forbidden_patterns = [
+              re.compile(r"(^|/)\.env(\..+)?$"),
+              re.compile(r"\.(pem|key|p12|pfx)$", re.IGNORECASE),
+              re.compile(r"(^|/)(id_rsa|id_ed25519)$"),
+              re.compile(r"(^|/)(credentials|service-account[^/]*)\.json$", re.IGNORECASE),
+          ]
+
+          for path in changed_files:
+              basename = os.path.basename(path)
+              if basename in allowed_env_names:
+                  continue
+              if any(p.search(path) for p in forbidden_patterns):
+                  errors.append(f"[FORBIDDEN FILE] Potential secret/env file committed: {path}")
+
+          # 2. Large file check (> 10 MB)
+          max_bytes = 10 * 1024 * 1024
+          for path in changed_files:
+              if os.path.isfile(path) and not os.path.islink(path):
+                  size = os.path.getsize(path)
+                  if size > max_bytes:
+                      mb = size / (1024 * 1024)
+                      errors.append(f"[LARGE FILE] {path} is {mb:.1f} MB (limit: 10 MB)")
+
+          # 3. Conflict markers & secret patterns in added lines
+          secret_regexes = [
+              ("AWS Access Key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+              ("GitHub Token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9_]{36,}|github_pat_[A-Za-z0-9_]{22,})\b")),
+              ("OpenAI/Anthropic Key", re.compile(r"\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{24,}\b")),
+              ("Google API Key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
+              ("Stripe Live Key", re.compile(r"\bsk_live_[0-9a-zA-Z]{24,}\b")),
+              ("Slack Token", re.compile(r"\bxox[baprs]-[0-9A-Za-z-]{10,}\b")),
+              ("Private Key Header", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----")),
+          ]
+          conflict_regex = re.compile(r"^(?:<{7} |>{7} )")
+
+          diff_text = run(["git", "diff", "-U0", diff_range])
+          current_file = None
+          for line in diff_text.splitlines():
+              if line.startswith("+++ b/"):
+                  current_file = line[6:]
+                  continue
+              if not line.startswith("+") or line.startswith("+++"):
+                  continue
+              added = line[1:]
+              if current_file == ".github/workflows/pr-guardrails.yml":
+                  continue
+              if conflict_regex.search(added):
+                  errors.append(f"[CONFLICT MARKER] Unresolved merge conflict marker in {current_file}")
+              for label, regex in secret_regexes:
+                  if regex.search(added):
+                      errors.append(f"[SECRET PATTERN] Possible {label} detected in {current_file}")
+
+          if errors:
+              print("PR Guardrails failed with the following issues:", file=sys.stderr)
+              for err in errors:
+                  print(f"  - {err}", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"PR Guardrails passed ({len(changed_files)} added/modified file(s) checked).")
+          PY
