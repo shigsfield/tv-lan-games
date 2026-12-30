@@ -63,13 +63,19 @@ async function renameWithRetry(src: string, dest: string, retries = 4): Promise<
 export class AtomicPersistence {
   private readonly saveDir: string;
   private readonly savePath: string;
+  private readonly onError: (err: unknown) => void;
   private writing = false;
   private queued: PersistedSnapshot | null = null;
   private latestSnapshot: PersistedSnapshot | null = null;
 
-  constructor(baseDir: string) {
+  constructor(baseDir: string, options?: { onError?: (err: unknown) => void }) {
     this.saveDir = path.join(baseDir, 'save');
     this.savePath = path.join(this.saveDir, 'latest.json');
+    this.onError =
+      options?.onError ??
+      ((err) => {
+        console.error('[persistence] 自動セーブの書き込みに失敗しました:', err);
+      });
   }
 
   async load(): Promise<PersistedSnapshot | null> {
@@ -90,7 +96,7 @@ export class AtomicPersistence {
     this.latestSnapshot = snapshot;
     this.queued = snapshot;
     if (!this.writing) {
-      void this.drain();
+      this.drain().catch((err) => this.onError(err));
     }
   }
 
@@ -100,7 +106,11 @@ export class AtomicPersistence {
       while (this.queued) {
         const snap = this.queued;
         this.queued = null;
-        await this.writeAtomically(snap);
+        try {
+          await this.writeAtomically(snap);
+        } catch (err) {
+          this.onError(err);
+        }
       }
     } finally {
       this.writing = false;
@@ -111,14 +121,19 @@ export class AtomicPersistence {
     await fsp.mkdir(this.saveDir, { recursive: true });
     const tmpPath = path.join(this.saveDir, `latest.json.${process.pid}.tmp`);
     const payload = JSON.stringify(snapshot);
-    const handle = await fsp.open(tmpPath, 'w');
     try {
-      await handle.writeFile(payload, 'utf8');
-      await handle.sync();
-    } finally {
-      await handle.close();
+      const handle = await fsp.open(tmpPath, 'w');
+      try {
+        await handle.writeFile(payload, 'utf8');
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      await renameWithRetry(tmpPath, this.savePath, 4);
+    } catch (err) {
+      await fsp.rm(tmpPath, { force: true }).catch(() => {});
+      throw err;
     }
-    await renameWithRetry(tmpPath, this.savePath, 4);
   }
 
   flushSyncOnExit(): void {

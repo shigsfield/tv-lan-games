@@ -114,6 +114,44 @@ describe('Board physics', () => {
     expect(pitBot.y).toBe(9);
   });
 
+  it('defers respawn until push chain finishes so target cannot respawn onto pusher destination', () => {
+    // Reproduces Codex review finding: pushing South from (10,8) into (10,9) whose archive is (10,9)
+    const pusher = makeRobot({ seatIndex: 0, x: 10, y: 8, facing: 'S', archivePos: { x: 1, y: 9 } });
+    const target = makeRobot({ seatIndex: 1, x: 10, y: 9, facing: 'N', archivePos: { x: 10, y: 9 } });
+    const res = moveRobotOneStep(std, pusher, 'S', [pusher, target]);
+    expect(res.moved).toBe(true);
+    expect(res.pushedSeats).toEqual([1]);
+    expect(res.rebootedSeats).toEqual([1]);
+    expect(pusher.x).toBe(10);
+    expect(pusher.y).toBe(9);
+    expect(!(target.x === 10 && target.y === 9)).toBe(true);
+    expect(target.x).toBeGreaterThanOrEqual(0);
+    expect(target.y).toBeGreaterThanOrEqual(0);
+  });
+
+  it('defers conveyor respawn so falling robot cannot reclaim cell entered by another conveyor rider', () => {
+    // On standard course: (5,1) W -> (4,1) W -> (3,1) W; make a custom small conveyor edge test
+    const course = {
+      ...std,
+      tiles: std.tiles.map((row, y) =>
+        row.map((cell, x) => {
+          if (x === 10 && y === 0) return { kind: 'CONVEYOR_1' as const, dir: 'N' as const };
+          if (x === 10 && y === 1) return { kind: 'CONVEYOR_1' as const, dir: 'N' as const };
+          return cell;
+        })
+      ),
+    };
+    const falling = makeRobot({ seatIndex: 0, x: 10, y: 0, facing: 'N', archivePos: { x: 10, y: 0 } });
+    const follower = makeRobot({ seatIndex: 1, x: 10, y: 1, facing: 'N', archivePos: { x: 1, y: 9 } });
+    const res = stepConveyors(course, [falling, follower], false);
+    expect(res.rebootedSeats).toEqual([0]);
+    expect(follower.x).toBe(10);
+    expect(follower.y).toBe(0);
+    expect(!(falling.x === 10 && falling.y === 0)).toBe(true);
+    expect(falling.x).toBeGreaterThanOrEqual(0);
+    expect(falling.y).toBeGreaterThanOrEqual(0);
+  });
+
   it('moves express conveyors and rotates on curved conveyors', () => {
     const express = makeRobot({ seatIndex: 0, x: 5, y: 6, facing: 'N' });
     stepConveyors(std, [express], true);

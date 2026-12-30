@@ -228,7 +228,9 @@ export function moveRobotOneStep(
     cy = ny;
   }
 
-  // Move from tail to head so positions stay cleanly vacated
+  // Move from tail to head so positions stay cleanly vacated; defer respawns until
+  // every robot in the chain occupies its final destination.
+  const pendingReboots: MovingRobot[] = [];
   for (let i = chain.length - 1; i >= 0; i--) {
     const bot = chain[i]!;
     const nx = bot.x + d.x;
@@ -239,20 +241,26 @@ export function moveRobotOneStep(
     }
     if (!isInBounds(course, nx, ny)) {
       highlights.push({ x: bot.x, y: bot.y });
-      const pod = triggerReboot(course, bot, allRobots);
-      rebootedSeats.push(bot.seatIndex);
-      highlights.push(pod);
+      bot.x = -1;
+      bot.y = -1;
+      pendingReboots.push(bot);
     } else {
       bot.x = nx;
       bot.y = ny;
       highlights.push({ x: nx, y: ny });
       const tile = getTile(course, nx, ny);
       if (tile?.kind === 'PIT') {
-        const pod = triggerReboot(course, bot, allRobots);
-        rebootedSeats.push(bot.seatIndex);
-        highlights.push(pod);
+        bot.x = -1;
+        bot.y = -1;
+        pendingReboots.push(bot);
       }
     }
+  }
+
+  for (const bot of pendingReboots) {
+    const pod = triggerReboot(course, bot, allRobots);
+    rebootedSeats.push(bot.seatIndex);
+    highlights.push(pod);
   }
 
   return { moved: true, pushedSeats, rebootedSeats, highlights };
@@ -274,7 +282,7 @@ export function stepConveyors(
   const highlights: Coord[] = [];
 
   // Calculate intended moves
-  const intents = new Map<number, { nx: number; ny: number; dir: Direction }>();
+  const intents = new Map<number, { nx: number; ny: number; dir: Direction; srcDir?: Direction }>();
   for (const r of allRobots) {
     if (r.rebootedThisRound) continue;
     const tile = getTile(course, r.x, r.y);
@@ -288,7 +296,7 @@ export function stepConveyors(
     const nx = r.x + d.x;
     const ny = r.y + d.y;
     if (nx === course.antenna.x && ny === course.antenna.y) continue;
-    intents.set(r.seatIndex, { nx, ny, dir: tile.dir });
+    intents.set(r.seatIndex, { nx, ny, dir: tile.dir, srcDir: tile.dir });
   }
 
   // Cancel conflicting moves (two robots targeting same cell)
@@ -318,27 +326,28 @@ export function stepConveyors(
     }
   }
 
-  // Apply non-conflicting moves
+  // Apply non-conflicting moves first; defer respawns so falling robots cannot
+  // reclaim cells that other moving robots are entering this step.
+  const pendingReboots: MovingRobot[] = [];
   for (const r of allRobots) {
     const it = intents.get(r.seatIndex);
     if (!it) continue;
-    const srcTile = getTile(course, r.x, r.y);
+    movedSeats.push(r.seatIndex);
     if (!isInBounds(course, it.nx, it.ny)) {
-      const pod = triggerReboot(course, r, allRobots);
-      movedSeats.push(r.seatIndex);
-      rebootedSeats.push(r.seatIndex);
-      highlights.push(pod);
+      highlights.push({ x: r.x, y: r.y });
+      r.x = -1;
+      r.y = -1;
+      pendingReboots.push(r);
       continue;
     }
     r.x = it.nx;
     r.y = it.ny;
-    movedSeats.push(r.seatIndex);
     highlights.push({ x: it.nx, y: it.ny });
     const dstTile = getTile(course, it.nx, it.ny);
     if (dstTile?.kind === 'PIT') {
-      const pod = triggerReboot(course, r, allRobots);
-      rebootedSeats.push(r.seatIndex);
-      highlights.push(pod);
+      r.x = -1;
+      r.y = -1;
+      pendingReboots.push(r);
       continue;
     }
     // Rotate robot if stepping onto a turning conveyor entering from a perpendicular direction
@@ -346,14 +355,20 @@ export function stepConveyors(
       dstTile &&
       (dstTile.kind === 'CONVEYOR_1' || dstTile.kind === 'CONVEYOR_2') &&
       dstTile.dir &&
-      srcTile?.dir &&
-      dstTile.dir !== srcTile.dir
+      it.srcDir &&
+      dstTile.dir !== it.srcDir
     ) {
-      const cw = rotateDir(srcTile.dir, 1) === dstTile.dir;
-      const ccw = rotateDir(srcTile.dir, -1) === dstTile.dir;
+      const cw = rotateDir(it.srcDir, 1) === dstTile.dir;
+      const ccw = rotateDir(it.srcDir, -1) === dstTile.dir;
       if (cw) r.facing = rotateDir(r.facing, 1);
       else if (ccw) r.facing = rotateDir(r.facing, -1);
     }
+  }
+
+  for (const r of pendingReboots) {
+    const pod = triggerReboot(course, r, allRobots);
+    rebootedSeats.push(r.seatIndex);
+    highlights.push(pod);
   }
 
   return { movedSeats, rebootedSeats, highlights };
@@ -508,16 +523,23 @@ export function stepLasers(course: CourseDef, allRobots: MovingRobot[]): LaserSt
     }
   }
 
-  // Apply accumulated laser damage & trigger reboots if >= 5
+  // Apply accumulated laser damage & park all rebooting robots before respawning
+  // so simultaneous reboots (e.g. swapped archives) cannot overlap or block each other.
+  const pendingReboots: MovingRobot[] = [];
   for (const r of allRobots) {
     const dmg = pendingDamage.get(r.seatIndex) ?? 0;
     if (dmg <= 0 || r.rebootedThisRound) continue;
     r.damage += dmg;
     if (r.damage >= REBOOT_DAMAGE_THRESHOLD) {
-      const pod = triggerReboot(course, r, allRobots);
-      rebootedSeats.push(r.seatIndex);
-      highlights.push(pod);
+      r.x = -1;
+      r.y = -1;
+      pendingReboots.push(r);
     }
+  }
+  for (const r of pendingReboots) {
+    const pod = triggerReboot(course, r, allRobots);
+    rebootedSeats.push(r.seatIndex);
+    highlights.push(pod);
   }
 
   return { beams, rebootedSeats, highlights };

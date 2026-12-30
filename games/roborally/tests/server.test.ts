@@ -4,7 +4,7 @@ import path from 'node:path';
 import { io as ioClient, type Socket as ClientSocket } from 'socket.io-client';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createAndStartServer, type RunningGameServer } from '../src/server/index';
-import { SAVE_SCHEMA_VERSION } from '../src/server/persistence';
+import { AtomicPersistence, SAVE_SCHEMA_VERSION } from '../src/server/persistence';
 import { applyAction, createInitialState } from '../src/engine/reducer';
 import type { ClientGameView } from '../src/shared/types';
 
@@ -189,5 +189,36 @@ describe('LAN Server, Security, Reconnect & Persistence', () => {
     phone.disconnect();
     await new Promise((r) => setTimeout(r, 900));
     expect(srv.room.getPhase()).toBe('PROGRAMMING');
+  });
+
+  it('catches background persistence write failures without causing unhandled rejections', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'rr-persist-fail-'));
+    tempDirs.push(tmpDir);
+
+    // Block save directory creation by placing a regular file at <tmpDir>/save
+    await fs.writeFile(path.join(tmpDir, 'save'), 'not-a-directory', 'utf8');
+
+    const errors: unknown[] = [];
+    const unhandled: unknown[] = [];
+    const onUnhandled = (err: unknown) => unhandled.push(err);
+    process.on('unhandledRejection', onUnhandled);
+
+    try {
+      const persistence = new AtomicPersistence(tmpDir, {
+        onError: (err) => errors.push(err),
+      });
+      persistence.save({
+        schemaVersion: SAVE_SCHEMA_VERSION,
+        savedAt: new Date().toISOString(),
+        state: createInitialState(55),
+        seatTokens: {},
+        reclaimPins: {},
+      });
+      await new Promise((r) => setTimeout(r, 150));
+      expect(errors.length).toBeGreaterThanOrEqual(1);
+      expect(unhandled).toHaveLength(0);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
   });
 });
