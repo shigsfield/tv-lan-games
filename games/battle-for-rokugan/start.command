@@ -28,6 +28,18 @@ for p in 3000 3001 3002 3003 3004 3005 3006 3007 3008 3009 3010; do
   fi
 done
 
+# Bootstrap build automatically on a fresh git checkout if dist/ is not yet present
+if [ ! -f "dist/server.cjs" ] || [ ! -f "dist/client/index.html" ]; then
+  if ! command -v npm >/dev/null 2>&1; then
+    osascript -e 'display dialog "初回ビルド用の npm が見つかりません。Node.js (v20以上) をインストールしてから再度お試しください。" buttons {"OK"} default button "OK" with title "バトル・フォー・ロクガン 起動エラー"'
+    exit 1
+  fi
+  if [ ! -d "node_modules" ]; then
+    npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+  fi
+  npm run build
+fi
+
 export NODE_ENV=production
 export AUTO_OPEN_BROWSER=1
 exec node dist/server.cjs

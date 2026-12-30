@@ -35,15 +35,20 @@ export function verifyTokenConstantTime(provided: string | undefined, expected: 
 export class AtomicPersistence {
   private readonly saveDir: string;
   private readonly filePath: string;
+  private readonly syncOnWrite: boolean;
+  private readonly disabled: boolean;
   private inFlight: Promise<void> | null = null;
   private pending: PersistedPayload | null = null;
 
-  constructor(baseDir: string) {
+  constructor(baseDir: string, opts?: { syncOnWrite?: boolean; disabled?: boolean }) {
     this.saveDir = path.join(baseDir, 'save');
     this.filePath = path.join(this.saveDir, 'latest.json');
+    this.syncOnWrite = opts?.syncOnWrite ?? true;
+    this.disabled = Boolean(opts?.disabled);
   }
 
   async load(): Promise<PersistedPayload | null> {
+    if (this.disabled) return null;
     try {
       const raw = await fs.readFile(this.filePath, 'utf8');
       const parsed = JSON.parse(raw) as Partial<PersistedPayload>;
@@ -57,6 +62,7 @@ export class AtomicPersistence {
   }
 
   scheduleSave(payload: PersistedPayload): void {
+    if (this.disabled) return;
     this.pending = structuredClone(payload);
     if (!this.inFlight) {
       this.inFlight = this.drain();
@@ -64,6 +70,7 @@ export class AtomicPersistence {
   }
 
   async flush(): Promise<void> {
+    if (this.disabled) return;
     if (this.inFlight) {
       await this.inFlight;
     }
@@ -92,7 +99,9 @@ export class AtomicPersistence {
     const handle = await fs.open(tmpPath, 'w');
     try {
       await handle.writeFile(json, 'utf8');
-      await handle.sync();
+      if (this.syncOnWrite) {
+        await handle.sync();
+      }
     } finally {
       await handle.close();
     }

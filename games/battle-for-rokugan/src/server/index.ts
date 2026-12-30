@@ -53,7 +53,11 @@ export async function startServer(opts?: {
   port?: number;
   baseDir?: string;
   botDelayMs?: number;
+  turnTimeoutMs?: number;
+  presentationDurationMs?: number;
   disableAutoTimers?: boolean;
+  syncOnWrite?: boolean;
+  disablePersistence?: boolean;
 }): Promise<ServerHandle> {
   const baseDir = opts?.baseDir ?? resolveBaseDir();
   const explicitPort = opts?.port ?? (process.env.PORT ? Number(process.env.PORT) : undefined);
@@ -112,7 +116,11 @@ export async function startServer(opts?: {
     },
     {
       ...(opts?.botDelayMs !== undefined ? { botDelayMs: opts.botDelayMs } : {}),
+      ...(opts?.turnTimeoutMs !== undefined ? { turnTimeoutMs: opts.turnTimeoutMs } : {}),
+      ...(opts?.presentationDurationMs !== undefined ? { presentationDurationMs: opts.presentationDurationMs } : {}),
       ...(opts?.disableAutoTimers !== undefined ? { disableAutoTimers: opts.disableAutoTimers } : {}),
+      ...(opts?.syncOnWrite !== undefined ? { syncOnWrite: opts.syncOnWrite } : {}),
+      ...(opts?.disablePersistence !== undefined ? { disablePersistence: opts.disablePersistence } : {}),
     }
   );
 
@@ -372,8 +380,12 @@ export async function startServer(opts?: {
 
   const close = async () => {
     await roomManager.flush();
+    io.disconnectSockets(true);
     await new Promise<void>((resolve) => io.close(() => resolve()));
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    server.closeAllConnections?.();
+    if (server.listening) {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   };
 
   return { port: activePort, close, roomManager };

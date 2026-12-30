@@ -56,18 +56,33 @@ export class RoomManager {
   private readonly hooks: BroadcastHooks;
   private readonly botDelayMs: number;
   private readonly turnTimeoutMs: number;
+  private readonly presentationDurationMs?: number;
 
   constructor(
     baseDir: string,
     lanUrls: string[],
     hooks: BroadcastHooks,
-    opts?: { botDelayMs?: number; turnTimeoutMs?: number; seed?: number; disableAutoTimers?: boolean }
+    opts?: {
+      botDelayMs?: number;
+      turnTimeoutMs?: number;
+      presentationDurationMs?: number;
+      seed?: number;
+      disableAutoTimers?: boolean;
+      syncOnWrite?: boolean;
+      disablePersistence?: boolean;
+    }
   ) {
-    this.persistence = new AtomicPersistence(baseDir);
+    this.persistence = new AtomicPersistence(baseDir, {
+      ...(opts?.syncOnWrite !== undefined ? { syncOnWrite: opts.syncOnWrite } : {}),
+      ...(opts?.disablePersistence !== undefined ? { disabled: opts.disablePersistence } : {}),
+    });
     this.lanUrls = lanUrls;
     this.hooks = hooks;
     this.botDelayMs = opts?.botDelayMs ?? 800;
     this.turnTimeoutMs = opts?.turnTimeoutMs ?? 75_000;
+    if (opts?.presentationDurationMs !== undefined) {
+      this.presentationDurationMs = opts.presentationDurationMs;
+    }
     const creds = createInitialCredentials();
     this.seatTokens = creds.seatTokens;
     this.reclaimPins = creds.reclaimPins;
@@ -151,7 +166,9 @@ export class RoomManager {
     if (!p || !p.joined || p.isBot) return;
     if (p.connected !== connected) {
       p.connected = connected;
+      this.persist();
       this.broadcastAll();
+      this.scheduleNextAutoStep();
     }
   }
 
@@ -202,6 +219,7 @@ export class RoomManager {
     p.connected = true;
     this.persist();
     this.broadcastAll();
+    this.scheduleNextAutoStep();
     return { ok: true, seatId, token: newToken, view: this.getClientView(seatId) };
   }
 
@@ -240,9 +258,12 @@ export class RoomManager {
       }
     }
 
-    if (action.type === 'RETURN_TO_LOBBY' || action.type === 'REMATCH') {
+    if (action.type === 'RETURN_TO_LOBBY') {
       this.clearPresentation();
     } else {
+      if (action.type === 'REMATCH') {
+        this.clearPresentation();
+      }
       this.maybeStartPresentation(res.events);
     }
 
@@ -282,7 +303,7 @@ export class RoomManager {
     if (!priority) return;
     const kind: PresentationState['kind'] =
       priority.kind === 'SHUGENJA_REMOVE' ? 'CARD_EFFECT' : (priority.kind as PresentationState['kind']);
-    const durationMs = PRESENTATION_DURATIONS_MS[kind];
+    const durationMs = this.presentationDurationMs ?? PRESENTATION_DURATIONS_MS[kind];
 
     this.clearPresentation();
     this.activePresentation = {
@@ -347,6 +368,30 @@ export class RoomManager {
     }
 
     // 2. Human turn timeout safeguard so match never stalls on disconnected phone
+    if (this.state.phase === 'SETUP_CHOICE') {
+      const seat = this.state.activeSeats.find((s) => {
+        const p = this.state.players[s]!;
+        return !p.isBot && !p.connected && (!p.secretObjective || p.setupPicksRemaining > 0);
+      });
+      if (seat !== undefined) {
+        this.turnFallbackTimer = setTimeout(() => {
+          this.turnFallbackTimer = null;
+          const p = this.state.players[seat];
+          if (
+            this.state.phase === 'SETUP_CHOICE' &&
+            p &&
+            !p.isBot &&
+            !p.connected &&
+            (!p.secretObjective || p.setupPicksRemaining > 0)
+          ) {
+            const act = chooseBotAction(this.state, seat);
+            if (act) this.handleAction(seat, act);
+          }
+        }, this.turnTimeoutMs);
+      }
+      return;
+    }
+
     if (
       this.state.phase === 'UPKEEP_DRAGON' ||
       this.state.phase === 'UPKEEP_TERRITORY' ||
